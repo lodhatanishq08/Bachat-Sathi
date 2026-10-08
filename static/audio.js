@@ -42,7 +42,46 @@
       this.onState(false);
     }
   }
-  const api = {decodePCM, encodePCM, Playback};
+  // An energy gate is a local responsiveness aid, not speech recognition or
+  // confirmation evidence. Retain 100 ms before speech to protect first syllables.
+  class CaptureGate {
+    constructor({onAudio, onStart, onEnd}) {
+      Object.assign(this, {onAudio, onStart, onEnd});
+      this.reset();
+    }
+    reset() { this.active = false; this.preRoll = []; this.voicedMs = 0; this.silenceMs = 0; this.lastSpeechAt = null; }
+    feed(buffer, now = Date.now()) {
+      const pcm = new DataView(buffer);
+      let energy = 0;
+      for (let i = 0; i < pcm.byteLength; i += 2) energy += pcm.getInt16(i, true) ** 2;
+      const voiced = Math.sqrt(energy / (pcm.byteLength / 2)) >= 400;
+      const duration = pcm.byteLength / 32;
+      if (voiced) this.lastSpeechAt = now;
+      if (!this.active) {
+        this.preRoll.push(buffer);
+        while (this.preRoll.length > 5) this.preRoll.shift();
+        this.voicedMs = voiced ? this.voicedMs + duration : 0;
+        if (this.voicedMs < 40) return;
+        this.active = true;
+        this.silenceMs = 0;
+        this.onStart(now);
+        for (const packet of this.preRoll) this.onAudio(packet);
+        this.preRoll = [];
+        return;
+      }
+      this.onAudio(buffer);
+      this.silenceMs = voiced ? 0 : this.silenceMs + duration;
+      if (this.silenceMs >= 460) this.finish();
+    }
+    finish() {
+      if (!this.active) return false;
+      const lastSpeechAt = this.lastSpeechAt;
+      this.reset();
+      this.onEnd(lastSpeechAt);
+      return true;
+    }
+  }
+  const api = {decodePCM, encodePCM, Playback, CaptureGate};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SaathiAudio = api;
 })(globalThis);

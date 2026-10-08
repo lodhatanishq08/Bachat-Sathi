@@ -7,6 +7,30 @@ const audio = require('../static/audio.js');
 const source = fs.readFileSync(path.join(__dirname, '../static/voice.js'), 'utf8');
 const tick = () => new Promise(setImmediate);
 
+test('capture gate preserves first syllables, flushes silence, and resumes for the next turn', () => {
+  const sent = [], starts = [], ends = [];
+  const gate = new audio.CaptureGate({onAudio: (packet) => sent.push(packet), onStart: (at) => starts.push(at), onEnd: (at) => ends.push(at)});
+  const quiet = new ArrayBuffer(640), speech = new Int16Array(320).fill(2000).buffer;
+  for (let i = 0; i < 100; i++) gate.feed(quiet, i * 20);
+  assert.equal(sent.length, 0);
+  gate.feed(speech, 2000);
+  gate.feed(speech, 2020);
+  assert.equal(starts.length, 1);
+  assert.equal(sent.length, 5);
+  assert.equal(sent.at(-2), speech);
+  assert.equal(sent.at(-1), speech);
+  for (let i = 0; i < 23; i++) gate.feed(quiet, 2040 + i * 20);
+  assert.deepEqual(ends, [2020]);
+  const count = sent.length;
+  for (let i = 0; i < 20; i++) gate.feed(quiet, 2500 + i * 20);
+  assert.equal(sent.length, count);
+  gate.feed(speech, 3000); gate.feed(speech, 3020);
+  assert.equal(starts.length, 2);
+  assert.equal(gate.finish(), true);
+  assert.equal(gate.finish(), false);
+  assert.deepEqual(ends, [2020, 3020]);
+});
+
 class Element {
   constructor() { this.hidden = false; this.disabled = false; this.textContent = ''; this.dataset = {}; this.listeners = {}; this.children = []; this.attributes = {}; }
   addEventListener(name, handler) { this.listeners[name] = handler; }
@@ -75,7 +99,9 @@ test('ready connection sends PCM to localhost, mute stops input, end releases re
   try {
     assert.equal(h.sockets[0].url, 'ws://127.0.0.1:8000/api/voice/stream');
     h.emit({type: 'ready', max_seconds: 300});
-    h.worklets[0].port.onmessage({data: new ArrayBuffer(3200)});
+    const speech = new Int16Array(320).fill(2000).buffer;
+    h.worklets[0].port.onmessage({data: speech});
+    h.worklets[0].port.onmessage({data: speech});
     assert.equal(h.sockets[0].sent[0].type, 'audio');
     h.click('voice-mute');
     assert.equal(h.tracks[0].enabled, false);
@@ -159,6 +185,48 @@ test('PCM conversion is little endian and preserves signed samples', () => {
   assert.throws(() => audio.decodePCM('AA=='));
 });
 
+test('silence flush is immediate locally, interim captions replace, and late captions do not overwrite Speaking', async () => {
+  const h = await harness();
+  await h.start();
+  try {
+    h.emit({type: 'ready', max_seconds: 300});
+    const speech = new Int16Array(320).fill(2000).buffer;
+    h.worklets[0].port.onmessage({data: speech}); h.worklets[0].port.onmessage({data: speech});
+    assert.equal(h.el('voice-state').textContent, 'Hearing you');
+    for (let i = 0; i < 23; i++) h.worklets[0].port.onmessage({data: new ArrayBuffer(640)});
+    assert.equal(h.sockets[0].sent.at(-1).type, 'finish');
+    assert.equal(h.el('voice-state').textContent, 'Thinking');
+    assert.equal(h.el('voice-timing').hidden, false);
+    for (const text of ['Hello', 'Hello there']) {
+      h.emit({type: 'content', user_turn: 0, caption_turn: 1, content: {interimInputTranscription: {text}}});
+    }
+    h.emit({type: 'content', user_turn: 1, caption_turn: 1, content: {inputTranscription: {text: 'Hello there'}}});
+    const row = h.el('voice-transcript').children[0];
+    assert.equal(row.children[1].textContent, 'Hello there');
+    assert.equal(row.dataset.interim, 'false');
+    h.emit({type: 'content', assistant_turn: 1, content: {modelTurn: {parts: [{inlineData: {data: Buffer.alloc(480).toString('base64'), mimeType: 'audio/pcm;rate=24000'}}]}}});
+    assert.equal(h.el('voice-state').textContent, 'Speaking');
+    h.emit({type: 'content', user_turn: 1, content: {inputTranscription: {text: '!'}}});
+    assert.equal(h.el('voice-state').textContent, 'Speaking');
+  } finally { await h.stop(); }
+});
+
+test('Finish speaking flushes an active utterance and the support card reports actual availability', async () => {
+  const h = await harness();
+  await h.start();
+  try {
+    h.emit({type: 'ready', max_seconds: 300});
+    const speech = new Int16Array(320).fill(2000).buffer;
+    h.worklets[0].port.onmessage({data: speech}); h.worklets[0].port.onmessage({data: speech});
+    h.click('voice-finish');
+    assert.equal(h.sockets[0].sent.at(-1).type, 'finish');
+    assert.equal(h.el('voice-state').textContent, 'Thinking');
+    h.emit({type: 'savings', state: {}, pending: null, output: {status: 'human_help_unavailable', connected: false, message: 'Human support is not connected in this demo.'}});
+    assert.equal(h.el('voice-support').hidden, false);
+    assert.match(h.el('voice-support-message').textContent, /not connected/);
+  } finally { await h.stop(); }
+});
+
 for (const rate of [16000, 44100, 48000]) {
   test(`microphone worklet resamples ${rate} Hz into exact 16 kHz PCM packets`, () => {
     const packets = [];
@@ -173,13 +241,15 @@ for (const rate of [16000, 44100, 48000]) {
     for (let offset = 0; offset < count; offset += 128) {
       processor.process([[new Float32Array(Math.min(128, count - offset)).fill(0.5)]], [[new Float32Array(128)]]);
     }
-    assert.equal(packets.length, 1);
-    assert.equal(packets[0].byteLength, 3200);
+    assert.equal(packets.length, 5);
+    assert.ok(packets.every((packet) => packet.byteLength === 640));
     // Fractional-rate averaging can round a half-LSB either way.
     // Check every sample within one PCM quantization step, not just the ends.
-    const pcm = new DataView(packets[0]);
-    for (let offset = 0; offset < pcm.byteLength; offset += 2) {
-      assert.ok(Math.abs(pcm.getInt16(offset, true) - 16384) <= 1);
+    for (const packet of packets) {
+      const pcm = new DataView(packet);
+      for (let offset = 0; offset < pcm.byteLength; offset += 2) {
+        assert.ok(Math.abs(pcm.getInt16(offset, true) - 16384) <= 1);
+      }
     }
   });
 }

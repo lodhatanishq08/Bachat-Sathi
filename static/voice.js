@@ -31,11 +31,28 @@
     $('voice-pending').hidden = !pending;
     if (pending) $('voice-pending-amount').textContent = `₹${pending.amount_rupees} awaiting confirmation`;
   }
+  function updateTiming(session) {
+    const timing = session.timing;
+    if (!timing?.speechEnded) return;
+    const elapsed = (at) => at === null ? 'waiting' : at <= timing.speechEnded ? 'while speaking' : `${((at - timing.speechEnded) / 1000).toFixed(1)}s`;
+    $('voice-timing').textContent = `Captions: ${elapsed(timing.captionAt)} · Reply: ${elapsed(timing.replyAt)} after speech`;
+    $('voice-timing').hidden = false;
+  }
+  function userCaption(id, text, interim) {
+    const committed = rows.get(id)?.committed || '';
+    caption(id, 'You', committed + text, false);
+    rows.get(id).article.dataset.interim = String(interim);
+    if (!interim) rows.get(id).committed = committed + text;
+  }
   function send(session, message) {
     if (current === session && session.socket?.readyState === WebSocket.OPEN) session.socket.send(JSON.stringify(message));
   }
   function idle(session) {
     if (current !== session) return;
+    if (session.waiting && !session.muted) {
+      status('Thinking', 'Saathi is preparing a short reply…', 'thinking');
+      return;
+    }
     status(session.muted ? 'Microphone muted' : 'Listening', session.muted ? 'Unmute when you are ready to speak.' : 'Your turn. Ask a question or record savings.', session.muted ? 'idle' : 'listening');
   }
   async function stop(message = 'Conversation ended. Confirmed savings are saved.', error = false) {
@@ -59,6 +76,7 @@
     $('voice-start').hidden = false;
     $('voice-end').hidden = true;
     $('voice-mute').hidden = true;
+    $('voice-finish').disabled = true;
     $('voice-play').hidden = true;
     $('voice-check').disabled = false;
     $('voice-timer').hidden = true;
@@ -94,6 +112,7 @@
       $('voice-timer').textContent = '00:00 / 05:00';
       $('voice-timer').hidden = false;
       $('voice-mute').hidden = false;
+      $('voice-finish').disabled = false;
       $('voice-mute').textContent = 'Mute microphone';
       $('voice-mute').setAttribute('aria-pressed', 'false');
       session.timer = setInterval(() => {
@@ -110,18 +129,26 @@
       $('voice-discard').disabled = false;
       if (event.output?.status === 'saved') announce(`Voice entry saved: ₹${event.output.recorded_rupees}.`);
       if (event.output?.status === 'cancelled') $('voice-message').textContent = 'Pending entry discarded. Nothing was saved.';
+      if (event.output?.status?.startsWith('human_help_')) {
+        $('voice-support').hidden = false;
+        $('voice-support-message').textContent = event.output.message;
+      }
       return;
     }
     if (event.type !== 'content') return;
     const content = event.content;
     if (content.interrupted) {
+      session.waiting = false;
       session.playback.clear();
       if (session.lastAssistant && rows.has(session.lastAssistant)) caption(session.lastAssistant, 'Saathi · AI', ' [Interrupted — some text may not have been spoken.]');
       idle(session);
     }
-    if (content.inputTranscription?.text) {
-      caption(`user-${event.user_turn}`, 'You', content.inputTranscription.text);
-      if (!session.playback.sources.size && !session.muted) status('Thinking', 'Saathi is listening and thinking…', 'thinking');
+    if (content.interimInputTranscription?.text || content.inputTranscription?.text) {
+      const id = `user-${event.caption_turn ?? event.user_turn}`;
+      if (content.interimInputTranscription?.text) userCaption(id, content.interimInputTranscription.text, true);
+      if (content.inputTranscription?.text) userCaption(id, content.inputTranscription.text, false);
+      if (session.timing && session.timing.captionAt === null) session.timing.captionAt = Date.now();
+      updateTiming(session);
     }
     if (content.outputTranscription?.text) {
       session.lastAssistant = `assistant-${event.assistant_turn}`;
@@ -129,10 +156,22 @@
     }
     if (!content.interrupted) {
       for (const part of content.modelTurn?.parts || []) {
-        if (part.inlineData?.data) session.playback.play(part.inlineData.data, part.inlineData.mimeType || 'audio/pcm;rate=24000');
+        if (part.inlineData?.data) {
+          session.waiting = false;
+          if (session.timing && session.timing.replyAt === null) {
+            // Scheduled playback begins after this small jitter allowance.
+            const queuedMs = Math.max(30, (session.playback.nextTime - session.context.currentTime) * 1000);
+            session.timing.replyAt = Date.now() + queuedMs;
+          }
+          session.playback.play(part.inlineData.data, part.inlineData.mimeType || 'audio/pcm;rate=24000');
+          updateTiming(session);
+        }
       }
     }
-    if (content.turnComplete && !session.playback.sources.size) idle(session);
+    if (content.turnComplete) {
+      session.waiting = false;
+      if (!session.playback.sources.size) idle(session);
+    }
   }
   async function start() {
     if (current || !configured) return;
@@ -145,9 +184,11 @@
     rows = new Map();
     $('voice-transcript').querySelectorAll('.transcript-row').forEach((row) => row.remove());
     $('transcript-empty').hidden = false;
+    $('voice-support').hidden = true;
+    $('voice-timing').hidden = true;
     try {
       // Create and resume during the user's click to unlock sound playback.
-      session.context = new AudioContext();
+      session.context = new AudioContext({latencyHint: 'interactive'});
       session.context.onstatechange = () => {
         if (current === session) $('voice-play').hidden = session.context.state !== 'suspended';
       };
@@ -169,10 +210,29 @@
       session.source.connect(session.worklet);
       session.worklet.connect(session.silent);
       session.silent.connect(session.context.destination);
+      session.gate = new SaathiAudio.CaptureGate({
+        onAudio: (data) => {
+          if (session.socket.bufferedAmount > 64000) { void stop('The audio upload fell behind. Check your network and try again.', true); return; }
+          send(session, {type: 'audio', data: SaathiAudio.encodePCM(data)});
+        },
+        onStart: () => {
+          session.waiting = false;
+          session.timing = {speechEnded: null, captionAt: null, replyAt: null};
+          $('voice-timing').hidden = true;
+          status('Hearing you', 'Speak naturally. Pause briefly when you finish, or tap Finish speaking.', 'listening');
+        },
+        onEnd: (lastSpeechAt) => {
+          if (current !== session) return;
+          session.timing.speechEnded = lastSpeechAt;
+          session.waiting = true;
+          send(session, {type: 'finish'});
+          updateTiming(session);
+          if (!session.playback.sources.size) idle(session);
+        },
+      });
       session.worklet.port.onmessage = ({data}) => {
         if (current !== session || !session.ready || session.muted) return;
-        if (session.socket.bufferedAmount > 256000) { void stop('The audio upload fell behind. Check your network and try again.', true); return; }
-        send(session, {type: 'audio', data: SaathiAudio.encodePCM(data)});
+        session.gate.feed(data);
       };
       status('Connecting', 'Connecting to Gemini Live…', 'thinking');
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -198,12 +258,19 @@
     const session = current;
     if (!session?.ready) return;
     session.muted = !session.muted;
+    $('voice-finish').disabled = session.muted;
     session.stream.getAudioTracks().forEach((track) => { track.enabled = !session.muted; });
     session.worklet.port.postMessage('reset');
+    session.gate.reset();
     if (session.muted) send(session, {type: 'mute'});
     $('voice-mute').textContent = session.muted ? 'Unmute microphone' : 'Mute microphone';
     $('voice-mute').setAttribute('aria-pressed', String(session.muted));
     idle(session);
+  });
+  $('voice-finish').addEventListener('click', () => {
+    const session = current;
+    if (!session?.ready || session.muted) return;
+    if (!session.gate.finish()) send(session, {type: 'finish'});
   });
   $('voice-play').addEventListener('click', async () => {
     const session = current;

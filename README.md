@@ -12,6 +12,8 @@ This is a single-user local demo with sample data. It does not move money, provi
 
 The Gemini Live voice controls, captions, and savings tools are implemented. Live voice needs a Gemini API key with access and available quota for the configured model. Eligible projects can try the model's free tier; this is not unlimited free usage. Read [STEP-2.md](STEP-2.md) for setup and the manual conversation test. No telephone provider is needed yet.
 
+Step 2 now uses smaller audio packets, faster turn detection, a **Finish speaking** button, and separate caption/reply timings. Risky investment questions offer a live associate, with an explicit message that human support is not connected to this demo. Follow the latency and fallback checks in [STEP-2.md](STEP-2.md).
+
 ## Start on Windows
 
 Open PowerShell in `D:\Bachat-Sathi` and run:

@@ -97,12 +97,29 @@ class ToolsTests(unittest.TestCase):
         config = session_config(DEFAULT_MODEL)
         self.assertEqual(config["model"], "models/gemini-2.5-flash-native-audio-preview-12-2025")
         self.assertEqual(config["generationConfig"]["responseModalities"], ["AUDIO"])
+        self.assertEqual(config["generationConfig"]["thinkingConfig"], {"thinkingBudget": 0})
+        self.assertNotIn("thinkingConfig", session_config("a-different-model")["generationConfig"])
         self.assertEqual(config["realtimeInputConfig"]["activityHandling"], "START_OF_ACTIVITY_INTERRUPTS")
         self.assertIn("inputAudioTranscription", config)
-        self.assertEqual(len(config["tools"][0]["functionDeclarations"]), 4)
+        self.assertEqual(len(config["tools"][0]["functionDeclarations"]), 6)
+        self.assertEqual(config["realtimeInputConfig"]["automaticActivityDetection"]["silenceDurationMs"], 350)
         Path(self.temp.name, ".env").write_text("OPENAI_API_KEY=old-test-key\n", encoding="utf-8")
         with patch("app.voice.ROOT", Path(self.temp.name)), patch.dict(os.environ, {}, clear=True):
             self.assertEqual(settings()["key"], "")
+
+
+    def test_human_help_discards_proposal_and_never_records_savings(self):
+        proposal = self.action("prepare_savings", {"amount": "50"})
+        self.assertEqual(self.action("request_live_associate")["status"], "error")
+        offered = self.action("offer_live_associate")
+        self.assertFalse(offered["connected"])
+        self.assertIsNone(self.session.pending)
+        self.readback()
+        self.assertEqual(self.action("confirm_savings", {"confirmation_id": proposal["confirmation_id"]})["status"], "error")
+        requested = self.action("request_live_associate")
+        self.assertEqual(requested["status"], "human_help_unavailable")
+        self.assertFalse(requested["connected"])
+        self.assertEqual(self.store.snapshot()["saved_paise"], 0)
 
 
 class FakeBrowser:
@@ -219,6 +236,25 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("quota", text)
         self.assertNotIn("test-secret", text)
         self.assertTrue(self.upstream.closed)
+
+    async def test_finish_flushes_audio_without_ending_session(self):
+        await self.start()
+        await self.browser.messages.put('{"type":"finish"}')
+        await self.until(lambda: any(item.get("realtimeInput", {}).get("audioStreamEnd") for item in self.upstream.sent))
+        self.assertFalse(self.task.done())
+        encoded = base64.b64encode(b"\x01\x00" * 320).decode()
+        await self.browser.messages.put(json.dumps({"type": "audio", "data": encoded}))
+        await self.until(lambda: any("audio" in item.get("realtimeInput", {}) for item in self.upstream.sent))
+        self.assertFalse(self.task.done())
+
+    async def test_interim_caption_does_not_authorize_a_new_user_turn(self):
+        await self.start()
+        await self.upstream.messages.put({"serverContent": {"interimInputTranscription": {"text": "Maybe"}}})
+        await self.until(lambda: any(item.get("caption_turn") == 1 for item in self.browser.sent))
+        self.assertEqual(self.browser.sent[-1]["user_turn"], 0)
+        await self.upstream.messages.put({"serverContent": {"inputTranscription": {"text": "Maybe later"}}})
+        await self.until(lambda: self.browser.sent[-1].get("user_turn") == 1)
+        self.assertEqual(self.browser.sent[-1]["caption_turn"], 1)
 
     async def test_missing_key_never_contacts_google(self):
         with patch("app.voice.settings", return_value={"key": "", "model": DEFAULT_MODEL}):

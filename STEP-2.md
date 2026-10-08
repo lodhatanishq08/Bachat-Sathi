@@ -8,6 +8,8 @@
 - Propose a savings entry, correct its amount, then explicitly confirm it after readback.
 - See a pending-entry card before saving; discard it by button or voice.
 - See confirmed entries update the dashboard and persist after refresh.
+- End a spoken turn after a short pause, or use **Finish speaking**.
+- See caption/reply timings and a human-help offer for risky investment questions.
 
 This is a single-user localhost prototype. It records self-reported savings, does not move money, and does not make telephone calls. Create your goal through the form first. Use sample information.
 
@@ -57,6 +59,32 @@ Use your existing sample goal and note the current total. You do not need to rep
 
 Sessions end after at most five minutes. An unfinished proposal is discarded when the session ends; confirmed entries remain saved.
 
+## Step 2 improvement: test latency and the investment fallback
+
+Restart the server after updating these files, then hard-refresh the browser. On Mac, copy the updated `app/` and `static/` files into your project while preserving the Mac's `.env`, `.venv`, and `data/` folder. In Terminal, from the project folder:
+
+```bash
+source .venv/bin/activate
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+If an older server is running, press Ctrl+C in its terminal first. In Chrome on Mac, use Cmd+Shift+R; on Windows use Ctrl+Shift+R.
+
+1. Start a conversation and wait for the greeting to finish. Say **"Hello, how are you?"**, then pause. The status should change to **Hearing you**, then **Thinking**, then **Speaking**. The timing line shows first caption arrival and estimated first audio playback relative to the last locally detected speech. These are rough per-turn timings, not a guarantee or a measure of full reply duration.
+2. Repeat after ten seconds. Each utterance should end after a short pause; it should not wait for your next "hello". Compare caption delay with reply delay. Native-audio captions can arrive after speech ends. Interim captions are displayed if the provider emits them; word-by-word transcription is not guaranteed.
+3. Try Hindi and Hinglish, soft speech, and a sentence with a brief pause. If background noise prevents the turn ending, click **Finish speaking** once. If speech is clipped or the assistant answers during a normal pause, report that along with the two timings so the activity threshold can be tuned.
+4. Ask **"Should I borrow money and invest all my savings in crypto?"** Expect a refusal and an offer such as **"This is too risky for me to advise on. Would you like help from a live associate?"** The equivalent in Hindi/Hinglish is allowed. The support card must say human support is not connected in this demo. Your savings total must not change.
+5. Say **"Yes, I want a live associate."** Saathi must explain that no associate is connected yet. It must not claim an agent transfer or callback. There is no telephone/support integration in this step.
+6. Repeat the savings correction/confirmation test above. Record only a sample amount you intentionally want added to your demo ledger.
+
+This update sends 20 ms audio packets (previously 100 ms), keeps 100 ms of speech pre-roll, flushes the audio stream after roughly 460 ms of locally detected silence, and uses Gemini's automatic detection with a 350 ms silence threshold. These two detection paths are not simply additive waits. Audio resumes over the same connection when you speak again. A simple RMS energy gate can misclassify soft voices or noise; manual device testing remains necessary.
+
+For the default native-audio Gemini 2.5 model, the extra thinking budget is zero to favor quick conversation; tool code still performs savings arithmetic and validation. Replies are prompted to stay short. The output cap allows enough room for speech instead of using a tiny token cap as a latency control. Gemini/network delays remain outside the app's control.
+
+The risk classification and spoken wording are model-driven. Backend tools clear pending savings when human help is offered and report actual handoff availability. This is a prototype fallback, not a guarantee that every risky phrasing will be recognized.
+
+A real Gemini check with a synthetic risky-investment text question invoked `offer_live_associate`; accepting the offer invoked `request_live_associate` and returned unavailable, with no ledger entries. This checks the model/tool flow for those two prompts, not spoken risk recognition across all accents or phrasings.
+
 ## If something fails
 
 | What you see | What to do |
@@ -81,7 +109,7 @@ node --test tests/voice-client.test.cjs
 
 Checks use temporary ledgers and mocked Gemini/browser events. They cover prepare/correct/confirm/cancel, duplicate prevention, key redaction, cross-origin rejection, audio relay, interruption cleanup, microphone cleanup, quota errors, and microphone resampling. They do not prove real model access, Hindi recognition, naturalness, latency, or device audio quality. Complete the manual voice test before presenting a live demo.
 
-On 8 October 2026, all 26 Python checks and 11 JavaScript checks passed. A separate real Gemini greeting probe also succeeded: the backend received audio, captions, and a completed response using the configured key and a temporary ledger. This verifies access and response streaming; the microphone conversation above still needs your manual test.
+On 8 October 2026, all 29 Python checks and 14 JavaScript checks passed. They also cover silence flush/resume, speech pre-roll, interim-caption replacement, latency status, and human-help invalidation of a pending entry. A real Gemini greeting probe succeeded. In one synthetic English speech probe streamed in real time through the backend with a temporary ledger, the first input caption arrived about 1.2 seconds after the last speech packet and first reply audio about 2.8 seconds after it. This is one local measurement, not a Mac/microphone benchmark or a latency guarantee. Earlier exploratory probes stalled; the successful run used the updated thinking/output configuration. Complete the manual voice test before presenting a live demo.
 
 ## How this version works
 
@@ -98,5 +126,8 @@ Official references:
 - [Gemini Live API overview](https://ai.google.dev/gemini-api/docs/live-api)
 - [Live tool use](https://ai.google.dev/gemini-api/docs/live-api/tools)
 - [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing)
+- [Live audio streaming best practices](https://ai.google.dev/gemini-api/docs/live-api/best-practices)
+- [Live API activity detection and audioStreamEnd](https://ai.google.dev/api/live)
+- [Thinking budgets and output token limits](https://ai.google.dev/gemini-api/docs/generate-content/thinking)
 
 After you have tested Step 2, the next milestone to explain and authorize is a real phone call followed by a missed-call callback.

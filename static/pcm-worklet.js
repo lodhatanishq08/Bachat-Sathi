@@ -1,4 +1,4 @@
-/* Resample the device's native rate to 16 kHz, little-endian PCM, in 100 ms packets. */
+/* Resample to PCM16 at 16 kHz in 20 ms packets for low-latency streaming. */
 class PcmCapture extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -10,7 +10,7 @@ class PcmCapture extends AudioWorkletProcessor {
     this.phase = 0;
     this.sum = 0;
     this.index = 0;
-    this.buffer = new ArrayBuffer(3200);
+    this.buffer = new ArrayBuffer(640);
     this.view = new DataView(this.buffer);
   }
   process(inputs, outputs) {
@@ -30,10 +30,10 @@ class PcmCapture extends AudioWorkletProcessor {
           this.index++;
           this.sum = 0;
           this.phase = 0;
-          if (this.index === 1600) {
+          if (this.index === 320) {
             this.port.postMessage(this.buffer, [this.buffer]);
             this.index = 0;
-            this.buffer = new ArrayBuffer(3200);
+            this.buffer = new ArrayBuffer(640);
             this.view = new DataView(this.buffer);
           }
         }
