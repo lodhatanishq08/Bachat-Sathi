@@ -1,0 +1,49 @@
+# Bachat Saathi
+
+A local savings-coach prototype, built one visible step at a time.
+
+## Step 1 — savings foundation
+
+Create one goal, record savings, and see progress and history. SQLite persists the entries across refreshes and restarts. Amounts are stored as integer paise. Repeating a savings request with the same request ID does not duplicate it.
+
+This is a single-user local demo with sample data. It does not move money, provide bank balances, or authenticate users. Keep it bound to localhost; authentication and user separation must be added before sharing it publicly.
+
+## Step 2 — browser voice
+
+The Gemini Live voice controls, captions, and savings tools are implemented. Live voice needs a Gemini API key with access and available quota for the configured model. Eligible projects can try the model's free tier; this is not unlimited free usage. Read [STEP-2.md](STEP-2.md) for setup and the manual conversation test. No telephone provider is needed yet.
+
+## Start on Windows
+
+Open PowerShell in `D:\Bachat-Sathi` and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+Open http://127.0.0.1:8000. Keep the terminal running. Press Ctrl+C to stop. After updating application code, stop the old server and run the script again; hard-refresh the browser with Ctrl+Shift+R.
+
+The script creates `.venv` if needed and installs the current dependencies from `requirements.txt`. If dependency installation was interrupted, run `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` and restart.
+
+## Manual checks
+
+1. Create a goal named `School fees`, with target `6000`, and a date after today.
+2. Click `₹50`, then `Record savings`. Expect ₹50 saved, ₹5,950 remaining, and one history entry.
+3. Record ₹20. Expect ₹70 saved, ₹5,930 remaining, and two history entries.
+4. Refresh. The goal and both entries should remain.
+5. Try a negative amount or more than two decimal places. The form should reject it.
+
+No microphone or API key is needed for the savings forms. Voice uses separate controls and leaves manual entry available.
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+node --test tests/voice-client.test.cjs
+```
+
+## Next visible milestones
+
+- Step 2: Gemini integration implemented and checked with mocks; configure a local key and complete the real microphone/voice test.
+- Step 3: a real phone call, then the missed-call callback flow.
+
+The database is at `data/bachat.sqlite3` and is ignored by Git. Keep credentials in a local `.env` when needed later; never paste API keys into chat or browser code.

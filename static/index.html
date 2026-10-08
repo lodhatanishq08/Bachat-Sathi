@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bachat Saathi · Small steps, brighter tomorrows</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+  <script src="/static/audio.js" defer></script>
+  <script src="/static/voice.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="Bachat Saathi home"><span class="brand-icon" aria-hidden="true">ब</span><span>Bachat <b>Saathi</b><small>आपकी बचत, आपका कल</small></span></a>
+    <span class="demo-pill"><i></i> Local demo</span>
+  </header>
+  <main>
+    <div class="intro"><div><p class="eyebrow">A LITTLE TODAY. A BETTER TOMORROW.</p><h1>Big dreams.<br><span>Small, steady steps.</span></h1><p class="intro-copy">A little set aside for the things that matter.<br>Now, talk it through with Saathi.</p></div><div class="step-note"><span>02 / 03</span><strong>A voice for your savings</strong><p>Speak in Hindi, Hinglish or English.<br>Your phone-call connection comes next.</p></div></div>
+    <div class="notice"><span aria-hidden="true">ⓘ</span><p><strong>Practice mode.</strong> This tracks amounts you enter. No money is transferred or held. Use sample information on this shared demo.</p></div>
+    <section class="conversation-card" aria-labelledby="voice-heading">
+      <div class="conversation-intro"><div><p class="eyebrow">LET’S TALK · GEMINI VOICE ASSISTANT</p><h2 id="voice-heading">Aapki bachat ki saathi.</h2><p>Ask about your progress, record savings, or talk through your next small step.</p></div><span class="voice-state" id="voice-state" role="status" aria-live="polite" data-state="idle">Checking setup</span></div>
+      <div class="voice-controls"><button id="voice-start" class="primary" type="button" disabled>Talk to Saathi <span aria-hidden="true">◖ııı◗</span></button><button id="voice-mute" class="secondary" type="button" hidden aria-pressed="false">Mute microphone</button><button id="voice-end" class="secondary end-call" type="button" hidden>End conversation</button><span id="voice-timer" class="voice-timer" hidden>00:00 / 05:00</span></div>
+      <p id="voice-message" class="voice-message" role="status" aria-live="polite">Checking your local voice settings…</p>
+      <button id="voice-play" class="secondary" type="button" hidden>Enable Saathi’s audio</button>
+      <details id="voice-setup" class="voice-setup"><summary>Gemini setup · API key on this computer</summary><ol><li>Create an API key in your <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio project</a>. Use a project with free-tier access; billing is not required just to try the free tier.</li><li>Open <code>D:\Bachat-Sathi\.env</code> locally. Paste the key after <code>GEMINI_API_KEY=</code> and save. Keep the key out of chat.</li><li>Click <strong>Check setup</strong>, then <strong>Talk to Saathi</strong> and allow microphone access.</li></ol><p>A detected key still needs a successful connection to verify model access and available quota. Free-tier availability depends on your project. You do not need to restart after changing the key.</p><button id="voice-check" class="secondary" type="button">Check setup</button></details>
+      <div id="voice-pending" class="pending-entry" role="status" hidden><strong id="voice-pending-amount"></strong><span>Not saved yet. Confirm aloud after Saathi reads it back, or say the corrected amount.</span><button id="voice-discard" class="secondary" type="button">Discard pending entry</button></div>
+      <div class="transcript-header"><h3>Conversation</h3><span>Live captions may mishear words</span></div>
+      <div id="voice-transcript" class="voice-transcript" role="log" aria-label="Conversation transcript" aria-live="polite"><p class="transcript-empty" id="transcript-empty">Your conversation will appear here when you start.</p></div>
+      <p class="voice-privacy">Starting sends microphone audio and requested savings details to Google via your local server. Free-tier quotas apply; use sample data because free-tier content may be used to improve Google’s products. If your project uses paid billing, its rates apply. Sessions end after 5 minutes. This app does not save audio or transcripts.</p>
+    </section>
+    <p id="status" role="status" aria-live="polite">Loading your savings…</p>
+    <button id="retry" class="secondary" type="button" hidden>Try loading again</button>
+    <div class="layout">
+      <section class="card goal-card" aria-labelledby="goal-heading">
+        <div class="card-top"><p class="eyebrow">YOUR NEXT CHAPTER</p><span class="tiny-tag" id="goal-badge">Start here</span></div>
+        <div id="setup">
+          <h2 id="goal-heading">What are you saving for?</h2><p class="muted">Give your dream a name. We’ll help you follow it.</p>
+          <form id="goal-form">
+            <label for="goal-name">My savings goal</label><input id="goal-name" name="name" placeholder="e.g. My daughter’s school fees" maxlength="80" required>
+            <div class="form-row"><div><label for="goal-target">Target amount (₹)</label><input id="goal-target" name="target" type="number" inputmode="decimal" min="1" max="10000000" step="0.01" placeholder="6000" required></div><div><label for="goal-date">Target date</label><input id="goal-date" name="deadline" type="date" required></div></div>
+            <button class="primary" type="submit">Create my goal <span aria-hidden="true">→</span></button>
+          </form>
+        </div>
+        <div id="progress" hidden>
+          <h2 id="saved-goal-name"></h2><p class="muted" id="deadline-label"></p>
+          <div class="total"><span id="saved-total"></span><small id="target-total"></small></div>
+          <div class="progress-label"><span>Your progress</span><strong id="progress-percent"></strong></div>
+          <progress id="progress-bar" max="100" value="0" aria-label="Savings goal progress"></progress>
+          <div class="stats"><div><small>Still to save</small><strong id="remaining"></strong></div><div><small>Weekly amount to reach goal</small><strong id="weekly"></strong></div></div>
+          <p class="encouragement" id="encouragement"></p>
+          <p class="fine-print">The weekly amount divides what’s left across the remaining weeks, rounding up partial weeks. Save when you can.</p>
+        </div>
+      </section>
+      <section class="card savings-card" aria-labelledby="savings-heading">
+        <p class="eyebrow">EVERY RUPEE COUNTS</p><h2 id="savings-heading">A little saved today.</h2><p class="muted">Record money you’ve already set aside.</p>
+        <form id="savings-form"><fieldset id="savings-fields" disabled>
+          <label for="savings-amount">Amount saved (₹)</label><div class="quick-amounts" aria-label="Choose an amount"><button type="button" data-amount="10">₹10</button><button type="button" data-amount="20">₹20</button><button type="button" data-amount="50">₹50</button><button type="button" data-amount="100">₹100</button></div>
+          <input id="savings-amount" name="amount" type="number" inputmode="decimal" min="1" max="10000000" step="0.01" placeholder="Or enter another amount" required>
+          <button type="submit" class="primary">Record savings <span aria-hidden="true">+</span></button>
+        </fieldset></form><p class="fine-print" id="savings-hint">Create a goal first to start recording savings.</p>
+      </section>
+      <section class="card history-card" aria-labelledby="history-heading"><div class="history-title"><h2 id="history-heading">Your small wins</h2><span class="tiny-tag" id="entry-count">0 entries</span></div><div id="empty-history"><span aria-hidden="true">↗</span><h3>A fresh start.</h3><p>Your savings entries will appear here.<br>Every little bit is a step forward.</p></div><ol id="history" aria-label="Savings history"></ol></section>
+      <aside class="voice-card"><span class="voice-mark" aria-hidden="true">◖ııı◗</span><p class="eyebrow">TRY SAYING</p><h2>“Maine kitna<br>bachaya?”</h2><p>“Aaj pachaas rupaye bachaye.”<br>“Nahi, tees rupaye.”<br>“Har hafte kitna bachana padega?”</p><span class="voice-label">Speak naturally. You can interrupt.</span></aside>
+    </div>
+    <footer><span>बूंद-बूंद से सागर भरता है।</span><span>Step 1: Savings → Step 2: Browser voice → Step 3: Phone calls</span></footer>
+  </main>
+</body>
+</html>
