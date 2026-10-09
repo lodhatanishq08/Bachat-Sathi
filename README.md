@@ -38,6 +38,17 @@ No microphone or API key is needed for the savings forms. Voice uses separate co
 
 ## Tests
 
+The authenticated Exotel phone adapter is a separate server on port **8001**.
+Launch the adapter and tunnel together with
+`powershell -ExecutionPolicy Bypass -File .\start-phone-demo.ps1`.
+The background processes continue when the launching terminal/chat closes.
+After a fresh tunnel starts, update Exotel using `tmp/exotel-connection.txt`.
+Wait for **READY**, which verifies the authenticated adapter and public tunnel
+without starting Gemini. Check again after a network interruption with the same
+command plus `-Status`. Keep the laptop awake: closing its lid can put it to sleep.
+See [EXOTEL.md](EXOTEL.md) for its private connection URL, tunnel and manual call
+test. Only this adapter is exposed; the browser demo stays on localhost:8000.
+
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 node --test tests/voice-client.test.cjs

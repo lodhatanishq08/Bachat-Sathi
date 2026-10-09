@@ -151,9 +151,11 @@ class VoiceSession:
 
 
 class VoiceService:
-    def __init__(self, store, connector=connect):
+    def __init__(self, store, connector=connect, config_factory=session_config, greeting=None):
         self.store = store
         self.connector = connector
+        self.config_factory = config_factory
+        self.greeting = greeting or "Greet me briefly in Hindi. Introduce yourself as Bachat Saathi, an AI savings helper, and ask how you can help."
         self.active = set()
 
     def execute(self, session, call_id, name, args):
@@ -331,7 +333,7 @@ class VoiceService:
             async with asyncio.timeout(MAX_SECONDS):
                 url = f"{GEMINI_URL}?{urlencode({'key': config['key']})}"
                 async with self.connector(url, open_timeout=15, close_timeout=3, max_size=2**22, logger=SOCKET_LOGGER) as upstream:
-                    await upstream.send(json.dumps({"setup": session_config(config["model"])}))
+                    await upstream.send(json.dumps({"setup": self.config_factory(config["model"])}))
                     async with asyncio.timeout(20):
                         first = json.loads(await upstream.recv())
                     if "error" in first:
@@ -340,7 +342,7 @@ class VoiceService:
                         raise VoiceError("Gemini did not finish voice setup. Check model availability and retry.")
                     await browser.send_json({"type": "ready", "max_seconds": MAX_SECONDS})
                     await self.send_state(browser, session)
-                    await upstream.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [{"text": "Greet me briefly in Hindi. Introduce yourself as Bachat Saathi, an AI savings helper, and ask how you can help."}]}], "turnComplete": True}}))
+                    await upstream.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [{"text": self.greeting}]}], "turnComplete": True}}))
                     tasks = [asyncio.create_task(self.from_browser(browser, upstream, session)), asyncio.create_task(self.from_gemini(browser, upstream, session))]
                     try:
                         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
