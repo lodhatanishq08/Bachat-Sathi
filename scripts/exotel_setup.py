@@ -1,6 +1,5 @@
 """Generate adapter credentials locally and optionally write its private URL."""
 import argparse
-from datetime import timedelta
 import os
 from pathlib import Path
 import secrets
@@ -10,7 +9,7 @@ from urllib.parse import quote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dotenv import dotenv_values
 from app.voice import ROOT
-from app.savings import SavingsStore, today
+from app.savings import SavingsStore
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--public-url", help="The https://... tunnel base URL, no credentials")
@@ -31,10 +30,8 @@ if len(values["EXOTEL_WS_PASSWORD"]) < 32:
     raise SystemExit("EXOTEL_WS_PASSWORD must be at least 32 characters.")
 if ":" in values["EXOTEL_WS_USER"]:
     raise SystemExit("EXOTEL_WS_USER cannot contain a colon.")
-store = SavingsStore(values.get("EXOTEL_PHONE_DB") or ROOT / "data" / "phone-demo.sqlite3")
-if not store.snapshot()["goal"]:
-    store.create_goal("Demo school fees", "6000", (today() + timedelta(days=28)).isoformat())
-print("Phone credentials ready in .env. Separate sample goal ready in phone-demo.sqlite3.")
+SavingsStore(values.get("EXOTEL_PHONE_DB") or ROOT / "data" / "phone-demo.sqlite3")
+print("Phone credentials ready in .env. Existing data preserved; callers set up their own profiles and goals.")
 if args.public_url:
     address = urlsplit(args.public_url)
     if address.scheme not in ("https", "wss") or not address.netloc or address.username or address.query or address.fragment or address.path not in ("", "/"):

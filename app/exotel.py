@@ -1,7 +1,7 @@
 """Isolated Exotel Voicebot server: authenticated PCM WebSocket only.
 
 Run one worker on 127.0.0.1:8001 and tunnel that port, never app.main.
-The demo ledger is separate from the browser ledger. No audio/captions are saved.
+Caller profiles and ledgers are separate from the browser demo. No audio/captions are saved.
 """
 import asyncio
 import base64
@@ -22,7 +22,9 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from websockets.exceptions import ConnectionClosed
 
 from app.savings import SavingsStore
-from app.voice import ROOT, VoiceService, session_config
+from app.voice import ROOT, session_config
+from app.profiles import CallerProfiles
+from app.onboarding import PersonalizedVoiceService
 
 LOG = logging.getLogger("bachat.phone")
 LOG.setLevel(logging.INFO)
@@ -166,7 +168,7 @@ class PCMResampler:
 
 def phone_config(model):
     config = session_config(model)
-    config["systemInstruction"]["parts"].append({"text": """You are speaking over a telephone in a single-caller demo, not a browser. There is no web form available to the caller. The goal is a preconfigured sample goal; do not pretend the caller created it. If no goal exists, explain that this demo's goal has not been configured and continue with general saving questions. Caller ID is not verified personal identity. Profile onboarding, bank access, missed-call callbacks and live human transfers are not implemented. Never claim those actions occurred. All saved figures describe this demo ledger only."""})
+    config["systemInstruction"]["parts"].append({"text": """You are speaking over a telephone, not a browser. There is no web form available to the caller. Profile setup and a personal savings goal are available through tools when the session supplies a profile. If no financial goal exists, ask for a target and timeframe after profile completion and use create_personal_goal; never tell the phone caller to use a browser form. Caller ID is demo recognition, not verified identity. Bank access, missed-call callbacks and live human transfers are not implemented. Never claim those actions occurred. All saved figures track self-reported savings, not a bank balance. Never claim the legacy sample goal belongs to a caller."""})
     return config
 
 
@@ -228,10 +230,11 @@ class ExotelPeer:
                 self.received_marks += 1
                 self.trace.log("playback_acknowledged", count=self.received_marks)
                 confirmation = self.pending_marks.pop(mark.get("name"), None)
-                pending = self.session.pending if self.session else None
-                if confirmation and pending and pending["confirmation_id"] == confirmation:
-                    pending["readback_complete"] = True
-                    pending["readback_speech_samples"] = self.session.speech_samples
+                if self.session:
+                    for pending in (self.session.pending, self.session.profile_confirmation):
+                        if confirmation and pending and pending["confirmation_id"] == confirmation:
+                            pending["readback_complete"] = True
+                            pending["readback_speech_samples"] = self.session.speech_samples
                 continue
             if event in ("dtmf", "connected"): continue
             if event != "media": self.invalid_audio("unexpected_event")
@@ -329,10 +332,12 @@ class ExotelPeer:
             name = f"reply-{self.marks}"
             if self.session and self.session.pending and self.session.readback_seen:
                 self.pending_marks[name] = self.session.pending["confirmation_id"]
+            if self.session and self.session.profile_confirmation and self.session.profile_confirmation["readback_seen"]:
+                self.pending_marks[name] = self.session.profile_confirmation["confirmation_id"]
             await self.event("mark", mark={"name": name})
 
 
-class PhoneVoiceService(VoiceService):
+class PhoneVoiceService(PersonalizedVoiceService):
     async def from_browser(self, peer, upstream, session):
         peer.session = session
         try:
@@ -359,6 +364,8 @@ class PhoneVoiceService(VoiceService):
             # Generation completing does not mean Exotel played the readback.
             # A matching provider playback mark opens the confirmation gate.
             session.pending["readback_complete"] = False
+        if content.get("turnComplete") and session.profile_confirmation:
+            session.profile_confirmation["readback_complete"] = False
 
 
 def create_app(store=None, connector=None):
@@ -366,7 +373,9 @@ def create_app(store=None, connector=None):
     config = phone_settings()
     # No import of app.main: no dashboard/static/savings API can enter this server.
     store = store or SavingsStore(config["EXOTEL_PHONE_DB"] or ROOT / "data" / "phone-demo.sqlite3")
+    profiles = CallerProfiles(store.path)
     options = {"config_factory": phone_config,
+               "profile_factory": lambda peer: peer.profile_context,
                "greeting": "Greet me briefly in Hindi. Introduce yourself as Bachat Saathi, an AI savings assistant. Say this is a demo using a sample savings goal and ask how you can help. Do not mention a browser."}
     if connector: options["connector"] = connector
     service = PhoneVoiceService(store, **options)
@@ -383,6 +392,7 @@ def create_app(store=None, connector=None):
     app = FastAPI(title="Bachat Saathi phone adapter", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.voice = service
     app.state.connections = connections
+    app.state.profiles = profiles
 
     @app.middleware("http")
     async def diagnose_http_request(request, call_next):
@@ -452,6 +462,9 @@ def create_app(store=None, connector=None):
                 trace.log("start_validated", sample_rate=rate, channels=1, encoding="pcm16")
             stage = "assistant"
             peer = ExotelPeer(socket, stream, rate, trace)
+            peer.profile_context = profiles.bind(start.get("from"))
+            profile_state = peer.profile_context.state()["status"]
+            trace.log("profile_selected", status="returning" if profile_state == "confirm_returning_name" else "first_call" if peer.profile_context.key else "anonymous")
             trace.log("gemini_connecting")
             await service.handle(peer)
         except WebSocketDisconnect as error:

@@ -10,11 +10,14 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
 from app.savings import SavingsStore
-from app.voice import VoiceService, VoiceError, settings, MAX_SECONDS
+from app.voice import VoiceError, settings, MAX_SECONDS
+from app.onboarding import PersonalizedVoiceService
+from app.profiles import CallerProfiles
 
 ROOT = Path(__file__).resolve().parent.parent
 store = SavingsStore(os.environ.get("BACHAT_DB_PATH", ROOT / "data" / "bachat.sqlite3"))
-voice = VoiceService(store)
+profiles = CallerProfiles(store.path)
+voice = PersonalizedVoiceService(store, profile_factory=lambda browser: profiles.bind_browser(store))
 
 
 @asynccontextmanager

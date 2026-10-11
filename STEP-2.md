@@ -1,5 +1,10 @@
 # Step 2: talk to Saathi with Gemini
 
+Voice now begins with profile setup and confirmation, and returning users can
+resume their saved context. Complete the profile flow before the savings-entry
+tests below. See [PROFILE-WORKFLOW.md](PROFILE-WORKFLOW.md) for the ordered
+questions, homemaker handling and encouraging budget-plan test.
+
 ## What you can test
 
 - Hindi/Hinglish/English conversation with your computer's microphone and speakers.

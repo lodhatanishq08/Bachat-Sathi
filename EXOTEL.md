@@ -160,23 +160,28 @@ to produce a URL matching the Mac credentials and tunnel.
 3. Use Exotel's **Test out** option for this saved flow and follow the dashboard's
    trial-number/PIN instructions. Or associate an available ExoPhone with this
    flow and call it. Do not assume a shared trial number is a dedicated number.
-4. Answer/listen for the Hindi greeting identifying Saathi as an AI and this as
-   a sample-goal demo. Say “Hello, how are you?” and pause briefly.
-5. Ask “Maine kitna bachaya?” The initial phone demo ledger is zero unless you
-   have already saved test entries. Its goal is **Demo school fees, ₹6000**,
-   initially 28 days away. This is separate from the browser's existing ledger.
+4. Listen for Saathi's AI introduction and first-profile question. Answer name,
+   age, profession, personal income, goal/purpose, unnecessary spending and any
+   additional information. Optional answers can be skipped. Confirm the summary
+   only after it finishes playing. See [PROFILE-WORKFLOW.md](PROFILE-WORKFLOW.md).
+5. Ask to track your own goal, supplying its target and timeframe. New phone
+   callers have their own empty ledger, independent of the browser and legacy
+   sample ledger. Ask “Maine kitna bachaya?” after setting the goal.
 6. Say “Aaj tees rupaye bachaye.” Wait for the amount and confirmation question
    to finish playing, then say “Haan, record kar do.” Ask the total again. Expect
-   one ₹30 entry. This intentionally writes only the phone demo ledger.
+   one ₹30 entry. This intentionally writes only your phone caller's ledger.
 7. Interrupt a reply: Exotel should clear queued audio. Hang up, call again,
-   and verify the phone demo total persists.
+   say the same preferred name and verify your personal total persists.
 8. Ask a risky investment question and accept human help. Expect the existing
    risk fallback and a clear statement that a live associate is unavailable.
 
-One caller at a time, five-minute assistant session limit. The adapter does not
-make outbound calls, register callers, perform onboarding, authenticate a person
-by caller ID, access a bank, or implement missed-call callbacks yet. Those are
-separate next milestones. All callers of this demo use the same sample ledger.
+One caller at a time, five-minute assistant session limit. Profiles are persisted
+using an opaque lookup key from authenticated Exotel caller metadata; returning
+callers confirm their name before stored details are used. This is demo
+recognition, not strong user authentication. Missing caller metadata or a name
+mismatch uses a temporary profile/ledger for that call. Existing sample data is
+preserved. The adapter still does not make outbound calls, access a bank, transfer
+to a live associate or implement missed-call callbacks.
 
 ## Audio and confirmation handling
 
@@ -202,7 +207,7 @@ separate next milestones. All callers of this demo use the same sample ledger.
 - Gemini interruption sends Exotel `clear` and discards locally buffered output.
 - Outgoing `sequence_number`, media `chunk` and `timestamp` are JSON strings,
   matching Exotel's official Gemini bridge, including control-event sequences.
-- Sends playback `mark` at response completion. A pending savings readback only
+- Sends playback `mark` at response completion. A pending savings or profile readback only
   becomes confirmable after its matching Exotel mark returns. Interrupted or
   superseded marks cannot validate an old proposal. The model still interprets
   the caller's affirmative words; this remains a demo, not payment authorization.

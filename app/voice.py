@@ -20,6 +20,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from app.savings import money_to_paise, today
+from app.planning import savings_plan
 
 ROOT = Path(__file__).resolve().parent.parent
 GEMINI_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
@@ -54,6 +55,14 @@ TOOLS = [
     tool("cancel_savings", "Discard a pending amount when the user declines or cancels. Nothing is saved."),
     tool("offer_live_associate", "For personalized or risky investment/loan decisions, stop advising, discard any savings proposal, and offer human help. This does not connect a person."),
     tool("request_live_associate", "Only after the user accepts the human-help offer: check handoff availability. Never claim a connection unless the result says connected."),
+    tool("calculate_savings_plan", "Calculate an honest, encouraging savings timeline. Never treat salary as affordable savings. Empty strings mean unknown; ask about essentials and a comfortable budget. No money is saved by this tool.", {
+        "target": {"type": "STRING", "description": "Target in rupees, e.g. 100000."},
+        "months": {"type": "STRING", "description": "Desired whole-number months, e.g. 3."},
+        "already_saved": {"type": "STRING", "description": "Existing savings for THIS goal; empty if unknown, 0 only if stated."},
+        "monthly_resources": {"type": "STRING", "description": "User-stated monthly income/household funds available to plan against; empty if unknown."},
+        "monthly_expenses": {"type": "STRING", "description": "All stated monthly essentials, debts and commitments; empty if unknown."},
+        "monthly_budget": {"type": "STRING", "description": "Monthly savings amount the user is comfortable committing; empty if unknown. Never infer it from their salary."},
+    }),
 ]
 
 
@@ -81,6 +90,9 @@ If unclear, ask. A refusal calls cancel_savings. Never confirm and prepare in th
 Say saved ONLY if confirm_savings returns status=saved. If a tool fails, say it was not confirmed as saved and explain briefly.
 If no goal exists, ask the user to create one in the form on this page. Goal creation/editing by voice is not available in this step.
 Explain weekly_amount_rupees as a simple target, not a guarantee or obligation. Offer encouragement without investment, loan or product advice.
+Be optimistic, respectful and practical. Recognize the goal before explaining a funding gap; never shame income, homemaking, unemployment or spending. Avoid 'impossible', 'you cannot', or 'give up'. Never replace facts with 'you can definitely achieve it' or guaranteed income increases.
+Use calculate_savings_plan for target/timeframe/budget comparisons and alternative timelines. A challenging deadline is not a reason to refuse basic saving help or trigger investment escalation. Ask about existing savings, essential expenses and a comfortable monthly savings budget before calling a timeline affordable. Keep food, rent, healthcare, dependants and debt obligations protected. Additional income is optional and uncertain; never prescribe loans or risky investing to meet a deadline.
+For example, a 1 lakh target in 3 months with 20000 monthly resources needs about 33333 a month if starting from zero. Say warmly: 'Aapka goal achha hai. Teen mahine ka target thoda challenging hai; hum aapke budget ke hisaab se samay tay kar sakte hain. Zaroori kharchon ke baad aap har mahine kitna aaraam se bacha sakte hain?' If the tool reports a 5000 monthly budget and zero existing savings, explain approximately 20 months, conditional on regular saving. Never use the full 20000 salary to promise a 5-month plan.
 For personalized investment recommendations, speculative trading, guaranteed returns, borrowing to invest, or risking essential savings: do not give a recommendation. Call offer_live_associate, then say 'This is too risky for me to advise on. Would you like help from a live associate?' Use the equivalent in the user's language. Explain that human support is not connected in this demo. General questions about saving and the user's ledger are still allowed.
 Offer human help only once per user question. If you already spoke the refusal before a tool response, do not repeat it after the response. If the user agrees to human help, call request_live_associate and explain its actual availability. Never invent an agent, phone number, transfer or callback. Agreement to human help must never confirm a savings entry.
 Do not mention internal tool names or confirmation IDs aloud. If interrupted, listen and respond to the user's correction.
@@ -148,15 +160,27 @@ class VoiceSession:
     readback_seen: bool = False
     speech_samples: int = 0
     support_offered: bool = False
+    profile_context: object | None = None
+    profile_confirmation: dict | None = None
 
 
 class VoiceService:
+    tools = TOOLS
     def __init__(self, store, connector=connect, config_factory=session_config, greeting=None):
         self.store = store
         self.connector = connector
         self.config_factory = config_factory
         self.greeting = greeting or "Greet me briefly in Hindi. Introduce yourself as Bachat Saathi, an AI savings helper, and ask how you can help."
         self.active = set()
+
+    def create_session(self, browser): return VoiceSession()
+
+    def config_for(self, model, session): return self.config_factory(model)
+
+    def greeting_for(self, session): return self.greeting
+
+    def store_for(self, session):
+        return session.profile_context.ledger if session.profile_context else self.store
 
     def execute(self, session, call_id, name, args):
         signature = json.dumps([name, args], sort_keys=True)
@@ -179,27 +203,33 @@ class VoiceService:
         return result
 
     def run_tool(self, session, name, args):
-        schema = next((item for item in TOOLS if item["name"] == name), None)
+        schema = next((item for item in self.tools if item["name"] == name), None)
         if schema is None:
             raise ValueError("Unknown action.")
         expected = schema.get("parameters", {}).get("properties", {})
         if not isinstance(args, dict) or set(args) != set(expected) or any(not isinstance(value, str) or len(value) > 100 for value in args.values()):
             raise ValueError("Invalid action details. Please ask again.")
         if name == "get_progress":
-            return progress_summary(self.store)
+            return progress_summary(self.store_for(session))
+        if name == "calculate_savings_plan":
+            return savings_plan(**args)
         if name == "offer_live_associate":
             session.pending = None
+            session.profile_confirmation = None
             session.support_offered = True
             return {"status": "human_help_offered", "connected": False, "message": "This is too risky for me to advise on. Would you like help from a live associate? Human support is not connected in this demo."}
         if name == "request_live_associate":
             if not session.support_offered:
                 raise ValueError("Offer human help and wait for the user's agreement first.")
             session.pending = None
+            session.profile_confirmation = None
             return {"status": "human_help_unavailable", "connected": False, "message": "A live associate is not connected to this demo yet. No transfer or callback has been started."}
         if name == "prepare_savings":
             session.pending = None
             session.readback_seen = False
-            if not self.store.snapshot()["goal"]:
+            if session.profile_context and session.profile_context.state()["status"] != "complete":
+                raise ValueError("Finish and confirm your profile before recording savings.")
+            if not self.store_for(session).snapshot()["goal"]:
                 raise ValueError("Create a goal on the page before recording savings.")
             amount = rupees(money_to_paise(args["amount"]))
             session.pending = {"confirmation_id": str(uuid4()), "amount_rupees": amount, "prepared_turn": session.user_turn, "readback_complete": False}
@@ -216,8 +246,8 @@ class VoiceService:
         if not session.pending["readback_complete"] or (session.user_turn <= session.pending["prepared_turn"] and not new_speech):
             raise ValueError("Read the amount back, finish the confirmation question, and wait for an explicit yes in a NEW user turn before saving.")
         amount = session.pending["amount_rupees"]
-        self.store.add_savings(amount, f"voice:{confirmation_id}")
-        result = {"status": "saved", "recorded_rupees": amount, "progress": progress_summary(self.store)}
+        self.store_for(session).add_savings(amount, f"voice:{confirmation_id}")
+        result = {"status": "saved", "recorded_rupees": amount, "progress": progress_summary(self.store_for(session))}
         session.completed[confirmation_id] = result
         session.pending = None
         return result
@@ -229,6 +259,8 @@ class VoiceService:
             session.output_open = False
             session.readback_seen = False
             session.input_open = False
+            if session.profile_confirmation:
+                session.profile_confirmation.update(readback_seen=False, readback_complete=False)
         text = content.get("inputTranscription", {}).get("text", "")
         if text and not session.input_open:
             session.user_turn += 1
@@ -241,16 +273,24 @@ class VoiceService:
                 session.output_open = True
             if session.pending:
                 session.readback_seen = True
+            if session.profile_confirmation:
+                session.profile_confirmation["readback_seen"] = True
         if content.get("turnComplete"):
             if session.pending and session.readback_seen and not session.interrupted_turn:
                 session.pending["readback_complete"] = True
                 session.pending["readback_speech_samples"] = session.speech_samples
+            if session.profile_confirmation and session.profile_confirmation["readback_seen"] and not session.interrupted_turn:
+                session.profile_confirmation.update(readback_complete=True, readback_speech_samples=session.speech_samples)
             session.input_open = False
             session.output_open = False
             session.interrupted_turn = False
 
     async def send_state(self, browser, session, output=None):
-        await browser.send_json({"type": "savings", "state": self.store.snapshot(), "pending": session.pending, "output": output})
+        if session.profile_context and not session.profile_context.identity_confirmed:
+            state = {"goal": None, "entries": [], "saved_paise": 0, "today": today().isoformat()}
+        else:
+            state = self.store_for(session).snapshot()
+        await browser.send_json({"type": "savings", "state": state, "pending": session.pending, "output": output})
 
     async def from_browser(self, browser, upstream, session):
         while True:
@@ -297,6 +337,8 @@ class VoiceService:
                 if session.pending and session.pending.get("source_call_id") in ids:
                     session.pending = None
                     await self.send_state(browser, session)
+                if session.profile_confirmation and session.profile_confirmation.get("source_call_id") in ids:
+                    session.profile_confirmation = None
             if "serverContent" in message:
                 content = message["serverContent"]
                 self.observe_content(session, content)
@@ -327,13 +369,13 @@ class VoiceService:
             await browser.close(code=1008)
             return
         self.active.add(browser)
-        session = VoiceSession()
+        session = self.create_session(browser)
         tasks = []
         try:
             async with asyncio.timeout(MAX_SECONDS):
                 url = f"{GEMINI_URL}?{urlencode({'key': config['key']})}"
                 async with self.connector(url, open_timeout=15, close_timeout=3, max_size=2**22, logger=SOCKET_LOGGER) as upstream:
-                    await upstream.send(json.dumps({"setup": self.config_factory(config["model"])}))
+                    await upstream.send(json.dumps({"setup": self.config_for(config["model"], session)}))
                     async with asyncio.timeout(20):
                         first = json.loads(await upstream.recv())
                     if "error" in first:
@@ -342,7 +384,7 @@ class VoiceService:
                         raise VoiceError("Gemini did not finish voice setup. Check model availability and retry.")
                     await browser.send_json({"type": "ready", "max_seconds": MAX_SECONDS})
                     await self.send_state(browser, session)
-                    await upstream.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [{"text": self.greeting}]}], "turnComplete": True}}))
+                    await upstream.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [{"text": self.greeting_for(session)}]}], "turnComplete": True}}))
                     tasks = [asyncio.create_task(self.from_browser(browser, upstream, session)), asyncio.create_task(self.from_gemini(browser, upstream, session))]
                     try:
                         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -365,6 +407,8 @@ class VoiceService:
             await self.report_error(browser, "The voice connection stopped unexpectedly. Check your connection and restart.")
         finally:
             session.pending = None
+            session.profile_confirmation = None
+            if session.profile_context: session.profile_context.close()
             self.active.discard(browser)
             try:
                 await browser.close()

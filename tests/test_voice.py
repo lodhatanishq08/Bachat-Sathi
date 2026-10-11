@@ -101,7 +101,7 @@ class ToolsTests(unittest.TestCase):
         self.assertNotIn("thinkingConfig", session_config("a-different-model")["generationConfig"])
         self.assertEqual(config["realtimeInputConfig"]["activityHandling"], "START_OF_ACTIVITY_INTERRUPTS")
         self.assertIn("inputAudioTranscription", config)
-        self.assertEqual(len(config["tools"][0]["functionDeclarations"]), 6)
+        self.assertEqual(len(config["tools"][0]["functionDeclarations"]), 7)
         self.assertEqual(config["realtimeInputConfig"]["automaticActivityDetection"]["silenceDurationMs"], 350)
         Path(self.temp.name, ".env").write_text("OPENAI_API_KEY=old-test-key\n", encoding="utf-8")
         with patch("app.voice.ROOT", Path(self.temp.name)), patch.dict(os.environ, {}, clear=True):

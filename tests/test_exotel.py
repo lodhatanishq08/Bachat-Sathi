@@ -187,6 +187,37 @@ class RouteTests(unittest.TestCase):
                         with self.assertRaises(WebSocketDisconnect): socket.receive_json()
             self.assertEqual(self.sent, [])
 
+    def test_caller_metadata_selects_private_onboarding_without_exposing_profile_in_logs(self):
+        caller = "+919876543219"
+        private_name = "PRIVATE-DEMO-NAME"
+        with patch("app.exotel.phone_settings", return_value=AUTH), patch("app.voice.settings", return_value={"key": "test-key", "model": DEFAULT_MODEL}), self.assertLogs("bachat.phone", level="INFO") as logs:
+            app = create_app(self.store, self.connector)
+            with TestClient(app) as client:
+                for returning in (False, True):
+                    with client.websocket_connect("/exotel/voice", headers=HEADER) as socket:
+                        socket.send_json({"event": "start", "stream_sid": "stream", "start": {
+                            "from": caller, "media_format": {"encoding": "base64", "sample_rate": 16000}}})
+                        self.assertEqual(socket.receive_json()["event"], "media")
+                        self.assertEqual(socket.receive_json()["event"], "mark")
+                        setup = next(message["setup"] for message in reversed(self.sent) if "setup" in message)
+                        names = {item["name"] for item in setup["tools"][0]["functionDeclarations"]}
+                        self.assertIn("save_profile_answer", names)
+                        greeting = next(message["clientContent"] for message in reversed(self.sent) if "clientContent" in message)
+                        self.assertNotIn(caller, json.dumps(setup))
+                        self.assertNotIn(private_name, json.dumps(greeting))
+                        if not returning:
+                            self.assertIn("Aapka naam kya hai?", json.dumps(greeting))
+                            app.state.profiles.bind(caller).save_answer("name", private_name)
+                        else:
+                            self.assertIn("previous profile", json.dumps(greeting))
+                        socket.send_json({"event": "stop"})
+                        with self.assertRaises(WebSocketDisconnect): socket.receive_json()
+            output = "\n".join(logs.output)
+            self.assertIn('"status": "first_call"', output)
+            self.assertIn('"status": "returning"', output)
+            self.assertNotIn(caller, output)
+            self.assertNotIn(private_name, output)
+
     def test_startup_probe_requires_authentication_and_does_not_allocate_call(self):
         with patch("app.exotel.phone_settings", return_value=AUTH), self.assertLogs("bachat.phone", level="INFO") as logs:
             app = create_app(self.store, self.connector)

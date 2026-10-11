@@ -14,6 +14,12 @@ The Gemini Live voice controls, captions, and savings tools are implemented. Liv
 
 Step 2 now uses smaller audio packets, faster turn detection, a **Finish speaking** button, and separate caption/reply timings. Risky investment questions offer a live associate, with an explicit message that human support is not connected to this demo. Follow the latency and fallback checks in [STEP-2.md](STEP-2.md).
 
+Voice now collects and confirms a first-conversation profile, resumes returning
+users, and calculates encouraging savings timelines from a comfortable budget.
+Phone callers have separate private ledgers; the existing browser ledger is
+preserved. See [PROFILE-WORKFLOW.md](PROFILE-WORKFLOW.md) for the flow and manual
+tests, including homemakers with zero personal income and challenging deadlines.
+
 ## Start on Windows
 
 Open PowerShell in `D:\Bachat-Sathi` and run:
@@ -56,7 +62,7 @@ node --test tests/voice-client.test.cjs
 
 ## Next visible milestones
 
-- Step 2: Gemini integration implemented and checked with mocks; configure a local key and complete the real microphone/voice test.
-- Step 3: a real phone call, then the missed-call callback flow.
+- Complete the real handset profile, returning-caller and encouraging-plan tests in [PROFILE-WORKFLOW.md](PROFILE-WORKFLOW.md).
+- Next phone milestone: missed-call callback integration; direct phone conversation is already implemented.
 
 The database is at `data/bachat.sqlite3` and is ignored by Git. Keep credentials in a local `.env` when needed later; never paste API keys into chat or browser code.
